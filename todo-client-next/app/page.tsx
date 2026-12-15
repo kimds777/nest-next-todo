@@ -1,19 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-interface Todo {
-  id: number;
-  title: string;
-  completed: boolean;
-}
+import { ListChecks, Plus, Search } from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { FilterTabs, type Filter } from "@/components/FilterTabs";
+import { TodoItem, type Todo } from "@/components/TodoItem";
+import { Pagination } from "@/components/Pagination";
 
 export default function Home() {
   const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
   const [todos, setTodos] = useState<Todo[]>([]);
   const [title, setTitle] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "true" | "false">("all");
+  const [filter, setFilter] = useState<Filter>("all");
   const [searchWord, setSearchWord] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -54,18 +54,17 @@ export default function Home() {
     if (appliedSearch) params.set("searchWord", appliedSearch);
 
     const url = `${API_URL}/todo?${params.toString()}`;
-    console.log("fetchTodos url==>", url);
 
     const res = await fetch(url);
     const result = await res.json();
-    console.log("fetchTodos result==>", result);
 
     setTodos(result.data);
+    console.log("실패원인 파악 ==>" + result.data);
     setTotal(result.total);
   };
 
   // filter 버튼 처리
-  const handleFilter = (value: "all" | "true" | "false") => {
+  const handleFilter = (value: Filter) => {
     setFilter(value);
     setPage(1);
   };
@@ -202,233 +201,167 @@ export default function Home() {
     setEditTitle("");
   }
 
-  // todo수정 개발
-  // 페이지네이션 개발
-  // 회원가입, 로그인(JWT활용) 개발
-
   return (
-    <div>
-      <div className="nv-bar">
-        <h1 style={{ fontWeight: "bold", fontSize: "larger" }}>TODO APP</h1>
-        <input
-          type="text"
-          id="searchWord"
-          value={searchWord}
-          onChange={(e) => setSearchWord(e.target.value)}
-          placeholder="검색어를 입력해주세요."
-        />
-        <button id="searchBtn" onClick={handleSearch}>
-          검색
-        </button>
-      </div>
-
-      <div id="inputContainer">
-        <input
-          type="text"
-          id="todoInput"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="할 일 입력"
-        />
-        <button id="addTodoBtn" onClick={addTodo}>
-          추가
-        </button>
-      </div>
-
-      <div id="tabContainer">
-        <div id="completedFilterContainer">
-          <button
-            className={`completed-filter ${filter === "all" ? "active" : ""}`}
-            onClick={() => handleFilter("all")}
-          >
-            전체
-          </button>
-          <button
-            className={`completed-filter ${filter === "true" ? "active" : ""}`}
-            onClick={() => handleFilter("true")}
-          >
-            완료
-          </button>
-          <button
-            className={`completed-filter ${filter === "false" ? "active" : ""}`}
-            onClick={() => handleFilter("false")}
-          >
-            미완료
-          </button>
-        </div>
-
-        <div className="sort-container">
-          <label htmlFor="sort">정렬</label>
-
-          <select
-            id="sort"
-            className="sort-select"
-            value={sortName}
-            onChange={(e) => handleSort(e.target.value)}
-          >
-            <option value="latest">최신순</option>
-            <option value="oldest">오래된순</option>
-            <option value="titleAsc">제목 오름차순</option>
-            <option value="titleDesc">제목 내림차순</option>
-          </select>
-        </div>
-      </div>
-
-      <ul id="toddList">
-        {todos.map((todo) => {
-          const isCurrentEditing = editingId === todo.id;
-
-          return (
-            <li id={"todo" + todo.id} key={todo.id}>
-              <input
-                id={"checkbox" + todo.id}
-                type="checkbox"
-                checked={todo.completed}
-                onChange={() => toggleTodo(todo.id)}
+    <div className="min-h-screen bg-canvas text-[15px] leading-normal text-fg">
+      {/* 헤더: 로고 · 검색 · 테마 전환 */}
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-[880px] flex-wrap items-center gap-x-5 gap-y-3 px-6 py-3.5">
+          <Logo />
+          <div className="ml-auto flex flex-[1_1_260px] items-center justify-end gap-2 sm:max-w-[400px]">
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSearch();
+              }}
+              className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-line bg-canvas pr-1.5 pl-3"
+            >
+              <Search
+                size={16}
+                className="shrink-0 text-muted"
+                aria-hidden="true"
               />
-              <label
-                className={isCurrentEditing ? "hide" : ""}
-                id={"label" + todo.id}
-              >
-                {todo.title}
+              <label htmlFor="searchWord" className="sr-only">
+                검색어
               </label>
               <input
-                className={isCurrentEditing ? "" : "hide"}
-                id={"editbox" + todo.id}
-                type="text"
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
+                id="searchWord"
+                type="search"
+                value={searchWord}
+                onChange={(e) => setSearchWord(e.target.value)}
+                placeholder="할 일 검색"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none"
               />
-
-              <div
-                className={`${isCurrentEditing ? "hide" : ""} btn-container`}
+              <button
+                type="submit"
+                className="h-[30px] shrink-0 cursor-pointer rounded-[7px] bg-subtle px-3 text-[13px] font-medium transition-colors hover:bg-line"
               >
-                <button
-                  className="edit-todo-btn"
-                  onClick={() => {
+                검색
+              </button>
+            </form>
+            <ThemeToggle />
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto flex max-w-[880px] flex-col gap-5 px-6 pt-9 pb-16">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h1 className="text-[28px] font-bold tracking-tight">내 할 일</h1>
+          <span className="text-sm text-muted">총 {total}개</span>
+        </div>
+
+        {/* 할 일 추가 */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            addTodo();
+          }}
+          className="flex gap-2 rounded-[14px] border border-line bg-surface p-1.5 shadow-[0_1px_2px_rgba(20,20,18,0.04)] dark:shadow-none"
+        >
+          <label htmlFor="todoInput" className="sr-only">
+            새 할 일
+          </label>
+          <input
+            id="todoInput"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="할 일을 입력하고 Enter"
+            className="h-11 min-w-0 flex-1 bg-transparent px-3 outline-none"
+          />
+          <button
+            type="submit"
+            className="flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] bg-accent px-[18px] font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+          >
+            <Plus size={16} strokeWidth={2.4} aria-hidden="true" />
+            추가
+          </button>
+        </form>
+
+        {/* 필터(데스크톱) · 정렬 — 모바일에서는 정렬만 오른쪽 위에 */}
+        <div className="-mb-2 flex flex-wrap items-center justify-end gap-3 sm:mb-0 sm:justify-between">
+          <FilterTabs
+            variant="segmented"
+            value={filter}
+            onChange={handleFilter}
+            className="hidden sm:flex"
+          />
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <span className="hidden sm:inline">정렬</span>
+            <select
+              id="sort"
+              aria-label="정렬"
+              value={sortName}
+              onChange={(e) => handleSort(e.target.value)}
+              className="h-[38px] cursor-pointer rounded-[10px] border border-line bg-surface px-3 text-sm text-fg"
+            >
+              <option value="latest">최신순</option>
+              <option value="oldest">오래된순</option>
+              <option value="titleAsc">제목 오름차순</option>
+              <option value="titleDesc">제목 내림차순</option>
+            </select>
+          </label>
+        </div>
+
+        {/* 할 일 목록 */}
+        <section
+          aria-label="할 일 목록"
+          className="overflow-hidden rounded-[14px] border border-line bg-surface shadow-[0_1px_2px_rgba(20,20,18,0.04)] dark:shadow-none"
+        >
+          {/* 모바일: 필터를 목록 상단에 붙임 */}
+          <FilterTabs
+            variant="underline"
+            value={filter}
+            onChange={handleFilter}
+            className="sm:hidden"
+          />
+
+          {todos.length === 0 ? (
+            <div className="flex flex-col items-center gap-1.5 px-6 py-14 text-center">
+              <ListChecks
+                size={40}
+                strokeWidth={1.6}
+                className="text-muted"
+                aria-hidden="true"
+              />
+              <p className="mt-2 font-semibold">표시할 할 일이 없어요</p>
+              <p className="text-sm text-muted">
+                필터나 검색어를 바꾸거나 새 할 일을 추가해 보세요.
+              </p>
+            </div>
+          ) : (
+            <ul>
+              {todos.map((todo) => (
+                <TodoItem
+                  key={todo.id}
+                  todo={todo}
+                  isEditing={editingId === todo.id}
+                  editTitle={editTitle}
+                  onEditTitleChange={setEditTitle}
+                  onToggle={() => toggleTodo(todo.id)}
+                  onStartEdit={() => {
                     setEditingId(todo.id);
                     setEditTitle(todo.title);
                   }}
-                >
-                  수정
-                </button>{" "}
-                |{" "}
-                <button
-                  className="remove-todo-btn"
-                  onClick={() => removeTodo(todo.id)}
-                >
-                  삭제
-                </button>
-              </div>
-
-              <div
-                className={`${isCurrentEditing ? "" : "hide"} btn-container`}
-              >
-                <button
-                  className="apply-edit-btn"
-                  onClick={() => editTodo(todo.id)}
-                >
-                  적용
-                </button>{" "}
-                |{" "}
-                <button
-                  className="cancel-edit-btn"
-                  onClick={() => {
+                  onRemove={() => removeTodo(todo.id)}
+                  onSave={() => editTodo(todo.id)}
+                  onCancel={() => {
                     setEditingId(null);
                     setEditTitle("");
                   }}
-                >
-                  취소
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                />
+              ))}
+            </ul>
+          )}
+        </section>
 
-      <div className="pagination">
-        <button
-          className="paginationButton"
-          onClick={() => setPage(1)}
-          disabled={page === 1}
-        >
-          «
-        </button>
-        <button
-          className="paginationButton"
-          onClick={() => setPage(page - 1)}
-          disabled={page === 1}
-        >
-          ‹
-        </button>
-
-        {Array.from(
-          {
-            length: endPage - startPage + 1,
-          },
-          (_, index) => startPage + index,
-        ).map((pageNumber) => (
-          <button
-            key={pageNumber}
-            className={`${
-              page === pageNumber ? "active" : ""
-            } paginationButton`}
-            onClick={() => setPage(pageNumber)}
-          >
-            {pageNumber}
-          </button>
-        ))}
-
-        <button
-          className="paginationButton"
-          onClick={() => setPage(page + 1)}
-          disabled={page >= totalPages}
-        >
-          ›
-        </button>
-        <button
-          className="paginationButton"
-          onClick={() => setPage(totalPages)}
-          disabled={page >= totalPages}
-        >
-          »
-        </button>
-
-        {/* 
-
-        <button
-          className={`${page === 1 ? "active" : ""} paginationButton`}
-          onClick={() => setPage(1)}
-        >
-          1
-        </button>
-        <button
-          className={`${page === 2 ? "active" : ""} paginationButton`}
-          onClick={() => setPage(2)}
-        >
-          2
-        </button>
-        <button
-          className={`${page === 3 ? "active" : ""} paginationButton`}
-          onClick={() => setPage(3)}
-        >
-          3
-        </button>
-        <button
-          className={`${page === 4 ? "active" : ""} paginationButton`}
-          onClick={() => setPage(4)}
-        >
-          4
-        </button>
-        <button
-          className={`${page === 5 ? "active" : ""} paginationButton`}
-          onClick={() => setPage(5)}
-        >
-          5
-        </button>
-
-         */}
-      </div>
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          startPage={startPage}
+          endPage={endPage}
+          onChange={setPage}
+        />
+      </main>
     </div>
   );
 }
