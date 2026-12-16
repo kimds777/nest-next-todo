@@ -3,6 +3,12 @@ import { getToken, removeToken } from "./auth";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL; // 실제 쓰는 환경변수 이름으로 맞추기
 
+if (!API_URL) {
+  throw new Error(
+    "NEXT_PUBLIC_API_URL이 설정되지 않았습니다. .env.local을 확인하세요.",
+  );
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
