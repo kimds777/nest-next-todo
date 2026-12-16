@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ListChecks, Plus, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ListChecks, LogOut, Plus, Search } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FilterTabs, type Filter } from "@/components/FilterTabs";
 import { TodoItem, type Todo } from "@/components/TodoItem";
 import { Pagination } from "@/components/Pagination";
 import { apiFetch, ApiError } from "@/lib/api";
+import { getToken, removeToken } from "@/lib/auth";
 
 // ─────────────────────────────────────────────────────────────
 // 컴포넌트 밖으로 뺀 상수/함수들
@@ -67,6 +69,12 @@ function handleError(error: unknown, fallbackMessage: string) {
 }
 
 export default function Home() {
+  const router = useRouter();
+
+  // 첫 목록을 받아오기 전인지 여부
+  // true로 시작 → 토큰 확인·첫 응답 전에는 "할 일이 없어요" 대신 로딩 문구를 보여줌
+  const [isLoading, setIsLoading] = useState(true);
+
   const [todos, setTodos] = useState<Todo[]>([]);
   const [title, setTitle] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
@@ -97,6 +105,13 @@ export default function Home() {
   // fetchTodos 함수를 없애고, 조회 로직을 useEffect 안으로 옮김
   // → "setState in effect" 경고와 "missing dependency" 경고 둘 다 해결
   useEffect(() => {
+    // 토큰이 없으면 요청을 보내지 않고 바로 로그인 페이지로
+    // (setState 없이 페이지 이동만 하고 return → lint 경고 없음)
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+
     // 이 effect가 아직 "유효한지" 표시하는 플래그
     // 페이지를 빠르게 1 → 2 → 3 누르면 요청 3개가 동시에 날아가는데,
     // 응답이 늦게 온 옛날 요청이 최신 결과를 덮어쓰는 걸 막아줌 (race condition 방지)
@@ -108,12 +123,14 @@ export default function Home() {
         if (ignore) return; // 이미 다른 조건으로 바뀌었으면 이 결과는 버림
         setTodos(result.data);
         setTotal(result.total);
+        setIsLoading(false);
       })
       // 기존엔 조회 실패 시 처리가 없어서 에러가 그대로 터졌음
       .catch((error) => {
         if (ignore) return;
         setTodos([]); // 실패해도 todos가 undefined가 되지 않도록 빈 배열로
         setTotal(0);
+        setIsLoading(false);
         handleError(error, "목록을 불러오지 못했습니다.");
       });
 
@@ -123,10 +140,16 @@ export default function Home() {
       ignore = true;
     };
     // effect 안에서 쓰는 state를 전부 의존성에 넣음 (+ reloadKey)
-  }, [page, filter, sortName, appliedSearch, reloadKey]);
+  }, [page, filter, sortName, appliedSearch, reloadKey, router]);
 
   // 목록을 다시 불러오고 싶을 때 호출하는 함수
   const reloadTodos = () => setReloadKey((key) => key + 1);
+
+  // 로그아웃: 토큰을 지우고 로그인 페이지로
+  const handleLogout = () => {
+    removeToken(); // localStorage에서 accessToken 삭제 (어제 손으로 하던 일)
+    router.replace("/login"); // replace → 로그아웃 후 뒤로가기로 메인에 못 돌아오게
+  };
 
   // filter 버튼 처리
   const handleFilter = (value: Filter) => {
@@ -301,6 +324,15 @@ export default function Home() {
               </button>
             </form>
             <ThemeToggle />
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="로그아웃"
+              title="로그아웃" // 마우스를 올리면 툴팁 표시
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-line text-muted transition-colors hover:bg-subtle hover:text-fg"
+            >
+              <LogOut size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>
@@ -376,7 +408,11 @@ export default function Home() {
             className="sm:hidden"
           />
 
-          {todos.length === 0 ? (
+          {isLoading ? (
+            <p className="px-6 py-14 text-center text-sm text-muted">
+              불러오는 중...
+            </p>
+          ) : todos.length === 0 ? (
             <div className="flex flex-col items-center gap-1.5 px-6 py-14 text-center">
               <ListChecks
                 size={40}
