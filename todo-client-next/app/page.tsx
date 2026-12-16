@@ -1,15 +1,80 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ListChecks, Plus, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ListChecks, LogOut, Plus, Search } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FilterTabs, type Filter } from "@/components/FilterTabs";
 import { TodoItem, type Todo } from "@/components/TodoItem";
 import { Pagination } from "@/components/Pagination";
+import { apiFetch, ApiError } from "@/lib/api";
+import { getToken, removeToken } from "@/lib/auth";
+
+// ─────────────────────────────────────────────────────────────
+// 컴포넌트 밖으로 뺀 상수/함수들
+// 컴포넌트 안에 있으면 렌더링마다 새로 만들어지고, useEffect 의존성 경고의 원인이 됨.
+// state를 쓰지 않는 값·함수는 밖에 두면 의존성 배열에 넣을 필요가 없음.
+// ─────────────────────────────────────────────────────────────
+
+// 한 페이지에 보여줄 개수 (컴포넌트 안의 const limit → 밖으로)
+const LIMIT = 10;
+
+// 페이지 버튼 최대 개수
+const MAX_PAGE_BUTTONS = 5;
+
+// 정렬 옵션 → 백엔드 sort/order 파라미터 매핑 (fetchTodos 안에 있던 것)
+const SORT_MAP = {
+  latest: { sort: "createdAt", order: "DESC" },
+  oldest: { sort: "createdAt", order: "ASC" },
+  titleAsc: { sort: "title", order: "ASC" },
+  titleDesc: { sort: "title", order: "DESC" },
+} as const;
+
+// 목록 응답 타입 — 여러 곳에서 쓰기 쉽게 이름 붙임
+type TodoListResponse = { data: Todo[]; total: number };
+
+// 목록 조회 함수 — setState를 하지 않고 "데이터만 돌려주는" 순수한 함수
+// 필요한 값은 전부 인자로 받으므로 컴포넌트 밖에 둘 수 있음
+function getTodos(params: {
+  page: number;
+  filter: Filter;
+  sortName: string;
+  appliedSearch: string;
+}) {
+  const { sort, order } = SORT_MAP[params.sortName as keyof typeof SORT_MAP];
+
+  const query = new URLSearchParams({
+    page: String(params.page),
+    limit: String(LIMIT),
+    sort,
+    order,
+  });
+
+  if (params.filter !== "all") query.set("completed", params.filter);
+  if (params.appliedSearch) query.set("searchWord", params.appliedSearch);
+
+  return apiFetch<TodoListResponse>(`/todo?${query.toString()}`);
+}
+
+// 공통 에러 처리 — 각 catch에서 같은 코드를 반복하지 않도록
+function handleError(error: unknown, fallbackMessage: string) {
+  // 401이면 apiFetch가 이미 /login으로 보내는 중 → alert 띄우지 않음
+  if (error instanceof ApiError && error.status === 401) return;
+
+  console.error(fallbackMessage, error);
+
+  // 서버가 보낸 메시지가 있으면 그걸, 없으면(네트워크 에러 등) 기본 문구를 보여줌
+  alert(error instanceof ApiError ? error.message : fallbackMessage);
+}
 
 export default function Home() {
-  const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+  const router = useRouter();
+
+  // 첫 목록을 받아오기 전인지 여부
+  // true로 시작 → 토큰 확인·첫 응답 전에는 "할 일이 없어요" 대신 로딩 문구를 보여줌
+  const [isLoading, setIsLoading] = useState(true);
+
   const [todos, setTodos] = useState<Todo[]>([]);
   const [title, setTitle] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
@@ -21,46 +86,69 @@ export default function Home() {
   const [total, setTotal] = useState(0);
   const [sortName, setSortName] = useState("latest");
 
-  const limit = 10;
-  const totalPages = Math.ceil(total / limit);
-  const maxPageButtons = 5;
+  // "목록 다시 불러오기" 신호용 숫자
+  // 등록·삭제 후 이 값을 +1 하면 아래 useEffect가 다시 실행되어 목록을 새로 받아옴
+  // (기존처럼 fetchTodos()를 직접 부르는 대신 쓰는 방식)
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // LIMIT (밖으로 뺀 상수 사용)
+  const totalPages = Math.ceil(total / LIMIT);
 
   // 화면에 보여줄 페이지 번호의 시작
+  // MAX_PAGE_BUTTONS
   const startPage =
-    Math.floor((page - 1) / maxPageButtons) * maxPageButtons + 1;
+    Math.floor((page - 1) / MAX_PAGE_BUTTONS) * MAX_PAGE_BUTTONS + 1;
 
   // 화면에 보여줄 페이지 번호의 마지막
-  const endPage = Math.min(startPage + maxPageButtons - 1, totalPages);
+  const endPage = Math.min(startPage + MAX_PAGE_BUTTONS - 1, totalPages);
 
-  // todo 목록 조회
-  // todo 완료, 미완료 조회
-  const fetchTodos = async () => {
-    const sortMap = {
-      latest: { sort: "createdAt", order: "DESC" },
-      oldest: { sort: "createdAt", order: "ASC" },
-      titleAsc: { sort: "title", order: "ASC" },
-      titleDesc: { sort: "title", order: "DESC" },
-    } as const;
-    const { sort, order } = sortMap[sortName as keyof typeof sortMap];
+  // fetchTodos 함수를 없애고, 조회 로직을 useEffect 안으로 옮김
+  // → "setState in effect" 경고와 "missing dependency" 경고 둘 다 해결
+  useEffect(() => {
+    // 토큰이 없으면 요청을 보내지 않고 바로 로그인 페이지로
+    // (setState 없이 페이지 이동만 하고 return → lint 경고 없음)
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
 
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: String(limit),
-      sort,
-      order,
-    });
+    // 이 effect가 아직 "유효한지" 표시하는 플래그
+    // 페이지를 빠르게 1 → 2 → 3 누르면 요청 3개가 동시에 날아가는데,
+    // 응답이 늦게 온 옛날 요청이 최신 결과를 덮어쓰는 걸 막아줌 (race condition 방지)
+    let ignore = false;
 
-    if (filter !== "all") params.set("completed", filter);
-    if (appliedSearch) params.set("searchWord", appliedSearch);
+    getTodos({ page, filter, sortName, appliedSearch })
+      // setState를 .then() 안에서 함 → 응답이 온 "뒤에" 실행되므로 동기 setState가 아님
+      .then((result) => {
+        if (ignore) return; // 이미 다른 조건으로 바뀌었으면 이 결과는 버림
+        setTodos(result.data);
+        setTotal(result.total);
+        setIsLoading(false);
+      })
+      // 기존엔 조회 실패 시 처리가 없어서 에러가 그대로 터졌음
+      .catch((error) => {
+        if (ignore) return;
+        setTodos([]); // 실패해도 todos가 undefined가 되지 않도록 빈 배열로
+        setTotal(0);
+        setIsLoading(false);
+        handleError(error, "목록을 불러오지 못했습니다.");
+      });
 
-    const url = `${API_URL}/todo?${params.toString()}`;
+    // cleanup 함수: 의존성이 바뀌어 effect가 다시 실행되기 직전에 호출됨
+    // → 이전 요청의 결과를 무시하도록 플래그를 켬
+    return () => {
+      ignore = true;
+    };
+    // effect 안에서 쓰는 state를 전부 의존성에 넣음 (+ reloadKey)
+  }, [page, filter, sortName, appliedSearch, reloadKey, router]);
 
-    const res = await fetch(url);
-    const result = await res.json();
+  // 목록을 다시 불러오고 싶을 때 호출하는 함수
+  const reloadTodos = () => setReloadKey((key) => key + 1);
 
-    setTodos(result.data);
-    console.log("실패원인 파악 ==>" + result.data);
-    setTotal(result.total);
+  // 로그아웃: 토큰을 지우고 로그인 페이지로
+  const handleLogout = () => {
+    removeToken(); // localStorage에서 accessToken 삭제 (어제 손으로 하던 일)
+    router.replace("/login"); // replace → 로그아웃 후 뒤로가기로 메인에 못 돌아오게
   };
 
   // filter 버튼 처리
@@ -83,21 +171,25 @@ export default function Home() {
 
   // todo 등록
   const addTodo = async () => {
-    if (!title) return;
+    // 공백만 입력한 경우도 막음 ("   " 는 !title로 안 걸러짐)
+    const trimmed = title.trim();
+    if (!trimmed) return;
 
-    await fetch(`${API_URL}/todo`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title }),
-    });
+    // 기존엔 try/catch가 없어서 등록 실패 시 아무 안내 없이 에러만 발생했음
+    try {
+      await apiFetch<Todo>("/todo", {
+        method: "POST",
+        body: JSON.stringify({ title: trimmed }), // 앞뒤 공백 제거한 값 전송
+      });
 
-    setTitle("");
-    fetchTodos();
+      setTitle("");
+      // fetchTodos() → reloadTodos()
+      // 최신순이 아닐 수도 있고 total도 바뀌므로 서버에서 다시 받아오는 게 정확함
+      reloadTodos();
+    } catch (error) {
+      handleError(error, "Todo 등록에 실패했습니다.");
+    }
   };
-
-  useEffect(() => {
-    fetchTodos();
-  }, [page, filter, sortName, appliedSearch]);
 
   // todo 완료여부 수정
   async function toggleTodo(id: number) {
@@ -114,22 +206,14 @@ export default function Home() {
     );
 
     try {
-      // 서버에 변경 요청
-      const response = await fetch(`${API_URL}/todo/` + id, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-      });
-
-      // HTTP 요청 자체가 실패한 경우
-      if (!response.ok) {
-        throw new Error("Todo 완료여부 수정 실패");
-      }
+      // const response = 삭제 → 응답을 안 쓰므로 받을 필요 없음 (unused 경고 원인)
+      // headers 삭제 → body가 없어서 Content-Type 불필요, 필요하면 apiFetch가 자동으로 붙임
+      await apiFetch(`/todo/${id}`, { method: "PATCH" });
     } catch (error) {
       // 서버 요청 실패 → 이전 상태로 롤백
       setTodos(previousTodos);
-
-      console.error("Todo 완료여부 수정 실패:", error);
-      alert("Todo 완료여부 수정에 실패했습니다.");
+      // console.error + alert → 공통 함수로
+      handleError(error, "Todo 완료여부 수정에 실패했습니다.");
     }
   }
 
@@ -139,33 +223,39 @@ export default function Home() {
 
     // 삭제하기 전 상태 저장
     const previousTodos = todos;
+    // 총 개수도 같이 저장 (롤백용)
+    const previousTotal = total;
 
     // 낙관적 업데이트
     setTodos((prevTodos) => prevTodos.filter((todo) => todo.id !== id));
+    // 화면의 "총 N개"도 바로 줄여줌 (기존엔 삭제해도 숫자가 그대로였음)
+    setTotal((prev) => prev - 1);
 
     try {
-      const response = await fetch(`${API_URL}/todo/` + id, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-      });
+      // const response = 삭제 (unused)
+      await apiFetch(`/todo/${id}`, { method: "DELETE" });
 
-      // HTTP 에러 처리
-      if (!response.ok) {
-        throw new Error("Todo 삭제 실패");
+      // 페이지의 마지막 1개를 지웠고 첫 페이지가 아니면 → 이전 페이지로
+      // (안 그러면 빈 페이지가 남음. page가 바뀌면 useEffect가 알아서 다시 조회)
+      if (previousTodos.length === 1 && page > 1) {
+        setPage(page - 1);
+      } else {
+        // 다음 페이지의 항목이 한 칸 당겨져 와야 하므로 다시 조회 (9개 → 10개)
+        reloadTodos();
       }
     } catch (error) {
-      console.error("Todo 삭제 실패:", error);
-
       // 롤백
       setTodos(previousTodos);
-
-      alert("Todo 삭제에 실패했습니다.");
+      setTotal(previousTotal); // 개수도 롤백
+      handleError(error, "Todo 삭제에 실패했습니다.");
     }
   }
 
   // todo 수정
   async function editTodo(id: number) {
-    if (!id || !editTitle.trim()) return;
+    // 공백 제거한 값을 변수로 만들어 검사·화면·전송에 똑같이 사용
+    const trimmed = editTitle.trim();
+    if (!id || !trimmed) return;
 
     // 변경하기 전 상태를 저장
     const previousTodos = todos;
@@ -173,32 +263,26 @@ export default function Home() {
     // 낙관적 업데이트
     setTodos((prevTodos) =>
       prevTodos.map((todo) =>
-        todo.id === id ? { ...todo, title: editTitle } : todo,
+        todo.id === id ? { ...todo, title: trimmed } : todo,
       ),
     );
 
+    // 편집 모드 종료를 요청 "전"으로 옮김
+    // 낙관적 업데이트라 화면은 이미 바뀌었으므로, 응답을 기다리는 동안 입력창이 남아 있을 이유가 없음
+    setEditingId(null);
+    setEditTitle("");
+
     try {
       // 서버에 변경 요청
-      const response = await fetch(`${API_URL}/todo/`, {
+      await apiFetch(`/todo`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id, title: editTitle }),
+        body: JSON.stringify({ id, title: trimmed }), // { id: id } → { id } 축약, trimmed 전송
       });
-
-      // HTTP 요청 자체가 실패한 경우
-      if (!response.ok) {
-        throw new Error("Todo 제목 수정 실패");
-      }
     } catch (error) {
       // 서버 요청 실패 → 이전 상태로 롤백
       setTodos(previousTodos);
-
-      console.error("Todo 제목 수정 실패:", error);
-      alert("Todo 제목 수정에 실패했습니다.");
+      handleError(error, "Todo 제목 수정에 실패했습니다.");
     }
-
-    setEditingId(null);
-    setEditTitle("");
   }
 
   return (
@@ -240,6 +324,15 @@ export default function Home() {
               </button>
             </form>
             <ThemeToggle />
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="로그아웃"
+              title="로그아웃" // 마우스를 올리면 툴팁 표시
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-line text-muted transition-colors hover:bg-subtle hover:text-fg"
+            >
+              <LogOut size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>
@@ -315,7 +408,11 @@ export default function Home() {
             className="sm:hidden"
           />
 
-          {todos.length === 0 ? (
+          {isLoading ? (
+            <p className="px-6 py-14 text-center text-sm text-muted">
+              불러오는 중...
+            </p>
+          ) : todos.length === 0 ? (
             <div className="flex flex-col items-center gap-1.5 px-6 py-14 text-center">
               <ListChecks
                 size={40}
